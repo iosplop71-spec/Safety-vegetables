@@ -1,0 +1,6 @@
+[functions.tiktok-oauth]
+verify_jwt = false
+
+# Database webhook should send Authorization: Bearer <service_role JWT>.
+[functions.notify-order-status]
+verify_jwt = true
