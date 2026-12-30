@@ -1,0 +1,83 @@
+# iOS IPA for the Expo customer app (bundle id com.ksv.market).
+# Native ios/ is generated on the Mac builder with `npx expo prebuild`.
+#
+# This file must not contain secrets, .env values, or the ABA KHQR image.
+#
+# Codemagic UI still required before Start build:
+# 1. Environment variables → group named expo_public (see required vars below).
+# 2. Team settings → codemagic.yaml settings → Code signing identities:
+#    Apple Distribution certificate + Ad Hoc provisioning profile for com.ksv.market.
+#    A paid Apple Developer Program membership is required for an iPhone IPA.
+# 3. Applications → this repo → scan branch main for this file.
+#
+# Required in group expo_public (build-time EXPO_PUBLIC_*; never service_role):
+#   EXPO_PUBLIC_SUPABASE_URL
+#   EXPO_PUBLIC_SUPABASE_ANON_KEY
+# Optional in the same group:
+#   EXPO_PUBLIC_GOOGLE_MAPS_API_KEY
+#   EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
+#   EXPO_PUBLIC_FACEBOOK_APP_ID
+#   EXPO_PUBLIC_TIKTOK_CLIENT_KEY
+
+workflows:
+  ios-ipa:
+    name: iOS IPA
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      groups:
+        - expo_public
+      ios_signing:
+        distribution_type: ad_hoc
+        bundle_identifier: com.ksv.market
+      vars:
+        BUNDLE_ID: com.ksv.market
+      node: v22.13.1
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Check required Expo public env
+        script: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${EXPO_PUBLIC_SUPABASE_URL:-}" ]; then
+            echo "Missing Codemagic env: EXPO_PUBLIC_SUPABASE_URL (group expo_public)"
+            missing=1
+          fi
+          if [ -z "${EXPO_PUBLIC_SUPABASE_ANON_KEY:-}" ]; then
+            echo "Missing Codemagic env: EXPO_PUBLIC_SUPABASE_ANON_KEY (group expo_public)"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+      - name: Install npm dependencies
+        script: npm ci
+      - name: Typecheck
+        script: npm run typecheck
+      - name: Generate iOS project
+        script: |
+          set -euo pipefail
+          npx expo prebuild --platform ios --non-interactive
+          WORKSPACE=$(ls -1 "$CM_BUILD_DIR"/ios/*.xcworkspace | head -n 1)
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          echo "XCODE_WORKSPACE=$(basename "$WORKSPACE")" >> "$CM_ENV"
+          echo "XCODE_SCHEME=$SCHEME" >> "$CM_ENV"
+      - name: Install CocoaPods dependencies
+        script: |
+          cd ios && pod install
+      - name: Set up code signing settings on Xcode project
+        script: xcode-project use-profiles --warn-only
+      - name: Set iOS build number
+        script: |
+          cd "$CM_BUILD_DIR/ios"
+          agvtool new-version -all "${BUILD_NUMBER:-1}"
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --workspace "$CM_BUILD_DIR/ios/$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
